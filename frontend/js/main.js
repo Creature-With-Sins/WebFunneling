@@ -1421,3 +1421,193 @@ window.addEventListener("load", function () {
   clearStoredSessionUser();
   showLoginPage();
 });
+
+/* ==========================================================================
+   NEXA AI STUDIO COPILOT CLIENT LOGIC
+   ========================================================================== */
+function initAiChatbot() {
+  const toggleBtn = document.getElementById("aiChatToggleBtn");
+  const chatWindow = document.getElementById("aiChatWindow");
+  const closeBtn = document.getElementById("aiChatCloseBtn");
+  const clearBtn = document.getElementById("aiChatClearBtn");
+  const chatForm = document.getElementById("aiChatForm");
+  const chatInput = document.getElementById("aiChatInput");
+  const sendBtn = document.getElementById("aiChatSendBtn");
+  const messagesContainer = document.getElementById("aiChatMessages");
+  const suggestionChips = document.querySelectorAll(".ai-suggestion-chip");
+
+  if (!toggleBtn || !chatWindow || !chatForm || !chatInput || !messagesContainer) {
+    return;
+  }
+
+  // Toggle chat window visibility
+  function toggleChat() {
+    const isHidden = chatWindow.classList.contains("hidden");
+    if (isHidden) {
+      chatWindow.classList.remove("hidden");
+      setTimeout(() => chatInput.focus(), 150);
+      scrollChatToBottom();
+    } else {
+      chatWindow.classList.add("hidden");
+    }
+  }
+
+  toggleBtn.addEventListener("click", toggleChat);
+  if (closeBtn) closeBtn.addEventListener("click", toggleChat);
+
+  // Clear chat
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      messagesContainer.innerHTML = `
+        <div class="ai-message ai-message-bot">
+          <div class="ai-message-content">
+            Percakapan telah dibersihkan. Halo! Saya <strong>Nexa AI Copilot</strong>. Ada yang bisa saya bantu terkait data corong studio atau follow-up lead?
+          </div>
+          <div class="ai-message-time">Baru saja</div>
+        </div>
+      `;
+    });
+  }
+
+  // Suggestion chips click
+  suggestionChips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      const prompt = chip.getAttribute("data-prompt");
+      if (prompt) {
+        chatInput.value = prompt;
+        chatForm.dispatchEvent(new Event("submit"));
+      }
+    });
+  });
+
+  // Helper to scroll to bottom
+  function scrollChatToBottom() {
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  }
+
+  // Format simple markdown into HTML (bold, bullet points, linebreaks)
+  function formatMarkdown(text) {
+    if (!text) return "";
+    let formatted = text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+    // Bold **text**
+    formatted = formatted.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+
+    // Bullet points
+    const lines = formatted.split("\n");
+    let inList = false;
+    let result = [];
+
+    for (let line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("• ") || trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+        if (!inList) {
+          result.push("<ul>");
+          inList = true;
+        }
+        result.push(`<li>${trimmed.substring(2)}</li>`);
+      } else {
+        if (inList) {
+          result.push("</ul>");
+          inList = false;
+        }
+        if (trimmed) {
+          result.push(`<p>${line}</p>`);
+        }
+      }
+    }
+    if (inList) result.push("</ul>");
+    return result.join("");
+  }
+
+  // Add Message to DOM
+  function appendMessage(sender, content) {
+    const timeStr = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    const msgDiv = document.createElement("div");
+    msgDiv.className = `ai-message ai-message-${sender}`;
+
+    const contentDiv = document.createElement("div");
+    contentDiv.className = "ai-message-content";
+    if (sender === "user") {
+      contentDiv.textContent = content;
+    } else {
+      contentDiv.innerHTML = formatMarkdown(content);
+    }
+
+    const timeDiv = document.createElement("div");
+    timeDiv.className = "ai-message-time";
+    timeDiv.textContent = timeStr;
+
+    msgDiv.appendChild(contentDiv);
+    msgDiv.appendChild(timeDiv);
+    messagesContainer.appendChild(msgDiv);
+    scrollChatToBottom();
+  }
+
+  // Typing indicator
+  function showTypingIndicator() {
+    const typingDiv = document.createElement("div");
+    typingDiv.id = "aiTypingIndicator";
+    typingDiv.className = "ai-chat-typing";
+    typingDiv.innerHTML = `
+      <div class="ai-typing-dot"></div>
+      <div class="ai-typing-dot"></div>
+      <div class="ai-typing-dot"></div>
+    `;
+    messagesContainer.appendChild(typingDiv);
+    scrollChatToBottom();
+  }
+
+  function removeTypingIndicator() {
+    const typingDiv = document.getElementById("aiTypingIndicator");
+    if (typingDiv) typingDiv.remove();
+  }
+
+  // Form submit handler
+  chatForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const userMessage = chatInput.value.trim();
+    if (!userMessage) return;
+
+    appendMessage("user", userMessage);
+    chatInput.value = "";
+    chatInput.disabled = true;
+    sendBtn.disabled = true;
+    showTypingIndicator();
+
+    try {
+      const response = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: userMessage })
+      });
+
+      const data = await response.json();
+      removeTypingIndicator();
+
+      if (data && data.reply) {
+        appendMessage("bot", data.reply);
+      } else {
+        appendMessage("bot", "Maaf, terjadi kendala saat memproses jawaban. Silakan coba lagi.");
+      }
+    } catch (err) {
+      removeTypingIndicator();
+      appendMessage("bot", "Koneksi ke asisten AI terputus. Silakan coba sesaat lagi.");
+    } finally {
+      chatInput.disabled = false;
+      sendBtn.disabled = false;
+      chatInput.focus();
+    }
+  });
+}
+
+// Call on DOM ready
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initAiChatbot);
+} else {
+  initAiChatbot();
+}
+

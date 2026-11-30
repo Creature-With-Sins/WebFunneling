@@ -698,6 +698,128 @@ app.all(["/api/leads/:leadId", "/api/leads/:leadId/status"], async (req, res, ne
   });
 });
 
+/**
+ * POST /api/ai/chat
+ * Nexa AI Studio Copilot endpoint powered by Google Gemini API with intelligent fallback
+ */
+app.post("/api/ai/chat", async (req, res) => {
+  const { message } = req.body || {};
+  if (!message || typeof message !== "string" || !message.trim()) {
+    return res.status(400).json({ success: false, message: "Pesan tidak boleh kosong." });
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY || "";
+
+  // Prepare realtime contextual studio knowledge
+  const activeLeadsCount = leadsStore.length;
+  const dealLeads = leadsStore.filter(l => (l.status || "").toLowerCase().includes("deal"));
+  const pendingLeads = leadsStore.filter(l => !(l.status || "").toLowerCase().includes("deal"));
+
+  const recentLeadsSummary = leadsStore.slice(0, 5).map(l => {
+    const budget = (l.estimated_budget || l.estimated_cost || 0).toLocaleString("id-ID");
+    return `- [${l.lead_id || "ID"}] Klien: ${l.client_name || l.nama || "Anonim"} | Layanan: ${l.project_type || l.service || "3D Design"} | Estimasi: Rp ${budget} | Status: ${l.status || "Pending"}`;
+  }).join("\n");
+
+  const systemPrompt = `Kamu adalah 'Nexa AI Copilot', asisten AI cerdas resmi Dimension3D Studio (Nexa3D).
+Tugasmu adalah membantu studio director dan admin studio dalam:
+1. Membaca dan menganalisis performa kampanye marketing & corong funnel iklan (Google Ads, Instagram Ads, Twitter/X, Website SEO).
+2. Memberikan rekomendasi follow-up lead calon klien 3D (tips WhatsApp, negosiasi harga, penjelasan workflow 3D).
+3. Memandu cara penggunaan fitur dashboard Dimension3D (filter tanggal, ubah status lead, ekspor PDF).
+4. Menjawab pertanyaan teknis industri 3D (Blender, 3ds Max, Maya, Unreal Engine, WebGL/Three.js).
+
+=== DATA REALTIME STUDIO SAAT INI ===
+- Total Impresi Iklan: ${campaignData.all.impresi.toLocaleString("id-ID")}
+- Total Pengunjung Web: ${campaignData.all.pengunjung.toLocaleString("id-ID")}
+- Klien Mencoba Kalkulator 3D: ${campaignData.all.kalkulator.toLocaleString("id-ID")}
+- Total Deal Proyek: ${campaignData.all.deal.toLocaleString("id-ID")}
+- Conversion Rate Pengunjung -> Kalkulator: ${((campaignData.all.kalkulator / (campaignData.all.pengunjung || 1)) * 100).toFixed(1)}%
+- Conversion Rate Kalkulator -> Deal: ${((campaignData.all.deal / (campaignData.all.kalkulator || 1)) * 100).toFixed(1)}%
+- Total Leads Tercatat: ${activeLeadsCount} (Deal: ${dealLeads.length}, Pending/Follow-up: ${pendingLeads.length})
+
+5 Lead Terbaru:
+${recentLeadsSummary || "(Belum ada lead baru)"}
+
+INSTRUKSI JAWABAN:
+- Jawab dalam Bahasa Indonesia yang ramah, profesional, ringkas, dan jelas.
+- Gunakan format markdown (bullet points, bold) agar mudah dibaca oleh admin studio.
+- Jika ditanya data metrik atau status lead, rujuk data realtime di atas.`;
+
+  // Fallback function for offline / no-key mode
+  function getRuleBasedFallback(userMsg) {
+    const q = userMsg.toLowerCase();
+    if (q.includes("metrik") || q.includes("performa") || q.includes("funnel") || q.includes("ringkas") || q.includes("iklan")) {
+      return `📊 **Ringkasan Performa Studio Dimension3D:**\n\n` +
+        `• **Total Impresi:** ${campaignData.all.impresi.toLocaleString("id-ID")}\n` +
+        `• **Pengunjung Web:** ${campaignData.all.pengunjung.toLocaleString("id-ID")}\n` +
+        `• **Gunakan Kalkulator 3D:** ${campaignData.all.kalkulator.toLocaleString("id-ID")}\n` +
+        `• **Deal Proyek:** ${campaignData.all.deal.toLocaleString("id-ID")}\n` +
+        `• **Tingkat Konversi Deal:** ${((campaignData.all.deal / (campaignData.all.kalkulator || 1)) * 100).toFixed(1)}%\n\n` +
+        `💡 *Tips:* Saluran Google Ads memiliki konversi kalkulator tertinggi untuk klien B2B bernilai tinggi.`;
+    }
+    if (q.includes("lead") || q.includes("klien") || q.includes("follow up") || q.includes("followup")) {
+      return `💼 **Status & Tips Follow-up Lead:**\n\n` +
+        `Saat ini ada **${activeLeadsCount} total lead** tercatat (${pendingLeads.length} butuh follow-up).\n\n` +
+        `**Rekomendasi Tindakan:**\n` +
+        `1. Segera hubungi calon klien via WhatsApp dalam 15 menit pertama setelah kalkulator diisi.\n` +
+        `2. Kirimkan link preview portofolio 3D yang relevan dengan jenis proyek mereka.\n` +
+        `3. Tawarkan sesi discovery call singkat (15 menit) untuk mendiskusikan detail aset 3D & timeline deadline.`;
+    }
+    if (q.includes("ekspor") || q.includes("pdf") || q.includes("laporan") || q.includes("download")) {
+      return `📄 **Panduan Ekspor Laporan:**\n\n` +
+        `Anda dapat mencetak laporan analitik studio kapan saja dengan mengklik tombol **"Download Executive Report (PDF)"** di pojok kanan atas dashboard. Laporan tersebut mencakup ringkasan visual metrik, perbandingan channel, dan tabel lead terkini.`;
+    }
+    return `Halo! Saya **Nexa AI Copilot**. Saya dapat membantu Anda menganalisis performa corong funnel marketing, memberikan tips follow-up klien 3D, serta memandu penggunaan dashboard ini. Ada yang ingin Anda tanyakan seputar data atau proyek studio?`;
+  }
+
+  // If Gemini API Key is available, invoke Gemini API
+  if (geminiKey) {
+    const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"];
+    for (const model of modelsToTry) {
+      try {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+        const contents = [
+          { role: "user", parts: [{ text: `${systemPrompt}\n\nUser Question:\n${message}` }] }
+        ];
+
+        const response = await fetch(geminiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents,
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 800
+            }
+          })
+        });
+
+        if (response.ok) {
+          const geminiData = await response.json();
+          const replyText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (replyText) {
+            return res.json({
+              success: true,
+              source: "gemini",
+              model: model,
+              reply: replyText
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(`Gemini model ${model} request warning:`, err.message);
+      }
+    }
+  }
+
+  // Fallback response if API key is not set or network fails
+  const fallbackReply = getRuleBasedFallback(message);
+  return res.json({
+    success: true,
+    source: "fallback",
+    reply: fallbackReply
+  });
+});
+
 // Single Page Application Fallback: Route any non-API request straight to index.html
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api")) return next();
