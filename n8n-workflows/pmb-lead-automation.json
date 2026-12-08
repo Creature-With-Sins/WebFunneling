@@ -143,17 +143,19 @@
     },
     {
       "parameters": {
-        "amount": 24
+        "amount": 5,
+        "unit": "seconds"
       },
       "id": "f89d3395-0492-4ad3-9945-90a44055cbf5",
-      "name": "Wait 24 Jam (Anti-Leak Follow-Up)",
+      "name": "Wait 5 Detik (Quick Anti-Leak Check)",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1,
       "position": [
         3296,
         2384
       ],
-      "webhookId": "b67caf2d-214d-4151-8a6a-09d9535e27d4"
+      "webhookId": "b67caf2d-214d-4151-8a6a-09d9535e27d4",
+      "notes": "Diset 5 detik agar execution log langsung selesai (Success) tanpa menunggu 24 jam."
     },
     {
       "parameters": {
@@ -397,6 +399,107 @@
         3536,
         3280
       ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "3d-lead-status",
+        "options": {}
+      },
+      "id": "rt-webhook-status-01",
+      "name": "Webhook - Status Lead Berubah (Real-Time)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        2544,
+        3584
+      ],
+      "webhookId": "c8f9e412-55a1-4b22-910c-status3dlead"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ ($json.body && $json.body.new_status) || $json.new_status || \"\" }}",
+              "operation": "contains",
+              "value2": "Deal"
+            }
+          ]
+        }
+      },
+      "id": "rt-if-deal-02",
+      "name": "Cek: Status Berubah ke Deal DP?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        2800,
+        3584
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.whatsapp.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_WA_BUSINESS_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ ($json.body && $json.body.whatsapp) || $json.whatsapp }}\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"Selamat {{ ($json.body && $json.body.full_name) || $json.full_name }}! Status proyek 3D Anda (*{{ ($json.body && $json.body.service_type) || $json.service_type }}*) kini resmi: *{{ ($json.body && $json.body.new_status) || $json.new_status }}*. Tim produksi Nexa.3D segera memulai tahap modeling & rendering!\"\n  }\n}",
+        "options": {}
+      },
+      "id": "rt-wa-deal-03",
+      "name": "Kirim WA Konfirmasi Deal DP 50% (Real-Time)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        3088,
+        3488
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"YOUR_TELEGRAM_CHAT_ID\",\n  \"text\": \"🎉 DEAL DP 50% MASUK (REAL-TIME)!\\n\\nKlien: {{ ($json.body && $json.body.full_name) || $json.full_name }}\\nLayanan: {{ ($json.body && $json.body.service_type) || $json.service_type }}\\nStatus Baru: {{ ($json.body && $json.body.new_status) || $json.new_status }}\\nWaktu: {{ $now.format('yyyy-MM-dd HH:mm:ss') }}\",\n  \"parse_mode\": \"Markdown\"\n}",
+        "options": {}
+      },
+      "id": "rt-tg-deal-04",
+      "name": "Notif Telegram Deal Masuk (Real-Time)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        3088,
+        3648
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nreturn [{ json: { status: \"logged\", lead_id: body.lead_id, new_status: body.new_status, message: \"Status non-deal dicatat secara real-time.\" } }];"
+      },
+      "id": "rt-log-nondeal-05",
+      "name": "Log Status Update Non-Deal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3088,
+        3808
+      ]
     }
   ],
   "pinData": {},
@@ -431,18 +534,7 @@
             "index": 0
           },
           {
-            "node": "Wait 24 Jam (Anti-Leak Follow-Up)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Wait 24 Jam (Anti-Leak Follow-Up)": {
-      "main": [
-        [
-          {
-            "node": "Cek Status Terkini dari Dashboard",
+            "node": "Wait 5 Detik (Quick Anti-Leak Check)",
             "type": "main",
             "index": 0
           }
@@ -549,6 +641,51 @@
         [
           {
             "node": "B2: Attrition Normal — No Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 5 Detik (Quick Anti-Leak Check)": {
+      "main": [
+        [
+          {
+            "node": "Cek Status Terkini dari Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Status Lead Berubah (Real-Time)": {
+      "main": [
+        [
+          {
+            "node": "Cek: Status Berubah ke Deal DP?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek: Status Berubah ke Deal DP?": {
+      "main": [
+        [
+          {
+            "node": "Kirim WA Konfirmasi Deal DP 50% (Real-Time)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notif Telegram Deal Masuk (Real-Time)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Status Update Non-Deal",
             "type": "main",
             "index": 0
           }

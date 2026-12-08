@@ -654,10 +654,26 @@ app.all(["/api/leads/:leadId", "/api/leads/:leadId/status"], async (req, res, ne
   const { leadId } = req.params;
   const { status } = req.body || {};
 
-  const lead = leadsStore.find(l => l.lead_id === leadId);
+  let lead = leadsStore.find(l => l.lead_id === leadId);
+  if (!lead && supabase) {
+    try {
+      const { data: sbLead } = await supabase
+        .from("client_leads")
+        .select("*")
+        .eq("lead_id", leadId)
+        .maybeSingle();
+      if (sbLead) {
+        lead = sbLead;
+        leadsStore.unshift(lead);
+      }
+    } catch (e) {}
+  }
+
   if (!lead) {
     return res.status(404).json({ success: false, message: "Lead tidak ditemukan." });
   }
+
+  let webhookStatus = "skipped (no N8N webhook configured)";
 
   if (status) {
     const oldStatus = lead.status || "";
@@ -689,11 +705,47 @@ app.all(["/api/leads/:leadId", "/api/leads/:leadId/status"], async (req, res, ne
         console.warn("Supabase lead status update exception:", sbEx.message);
       }
     }
+
+    // Real-time trigger to n8n status webhook (no need to wait 24 hours)
+    const statusWebhookUrl =
+      process.env.N8N_STATUS_WEBHOOK_URL ||
+      (N8N_WEBHOOK_URL ? N8N_WEBHOOK_URL.replace(/\/3d-lead\/?$/, "/3d-lead-status") : "");
+
+    if (statusWebhookUrl) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        await fetch(statusWebhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            event: "lead_status_updated",
+            timestamp: new Date().toISOString(),
+            lead_id: lead.lead_id,
+            full_name: lead.full_name || lead.client_name || "Klien",
+            whatsapp: lead.whatsapp || "",
+            service_type: lead.service_type || "3D Design",
+            estimated_price: lead.estimated_price || "",
+            utm_source: lead.utm_source || "Direct",
+            old_status: oldStatus,
+            new_status: status,
+            is_deal: status.toLowerCase().includes("deal"),
+            lead
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        webhookStatus = "forwarded to n8n status webhook";
+      } catch (err) {
+        webhookStatus = `n8n status forward warning: ${err.message}`;
+      }
+    }
   }
 
   res.json({
     success: true,
     message: `Status lead ${leadId} berhasil diperbarui menjadi "${lead.status}"`,
+    webhook_status: webhookStatus,
     lead
   });
 });
